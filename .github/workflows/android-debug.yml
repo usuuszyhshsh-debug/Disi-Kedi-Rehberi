@@ -1,4 +1,4 @@
-name: Android Debug APK
+name: Android Self-Contained APK
 
 on:
   workflow_dispatch:
@@ -28,16 +28,42 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Check TypeScript
+        run: npx tsc --noEmit
+
       - name: Generate Android project
         run: npx expo prebuild --platform android --no-install
 
-      - name: Build debug APK
+      # Debug variants intentionally rely on Metro and can show "Unable to load script"
+      # when installed without a running development server. Use release to embed JS.
+      - name: Configure test signing for installable release APK
+        run: |
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          // CI-only test signing so the standalone APK can be installed directly.
+          android {
+            buildTypes {
+              release {
+                signingConfig signingConfigs.debug
+              }
+            }
+          }
+          GRADLE
+
+      - name: Build self-contained release APK
         working-directory: android
-        run: chmod +x gradlew && ./gradlew assembleDebug
+        run: chmod +x gradlew && ./gradlew :app:assembleRelease
+
+      - name: Verify embedded JavaScript bundle
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          unzip -l "$APK" | grep -E 'assets/index\.android\.bundle' >/dev/null
+          echo "Standalone APK and embedded JavaScript bundle verified."
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Disi-Kedi-Rehberi-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Disi-Kedi-Rehberi-Standalone-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
